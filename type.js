@@ -1,0 +1,298 @@
+// Hear the Type: a glyph's outline, traced once by arc length, is one period of a waveform.
+// The x coordinate is the signal; its first H harmonics become a Web Audio PeriodicWave.
+"use strict";
+
+const H = 32;          // harmonics handed to the oscillator
+const NOTE = 0.42;     // seconds per letter
+const SERIF = ["serif", "noto"], SANS = ["sans", "ubuntu"];
+
+// Fourier coefficients of one period of xs (integers in -1000..1000), in createPeriodicWave's
+// convention: the oscillator plays sum_k real[k]cos(k·wt) + imag[k]sin(k·wt).
+function harmonics(xs, n = H) {
+  const M = xs.length, real = new Float32Array(n + 1), imag = new Float32Array(n + 1);
+  for (let k = 1; k <= n; k++) {
+    let re = 0, im = 0;
+    for (let i = 0; i < M; i++) {
+      const a = 2 * Math.PI * k * i / M;
+      re += xs[i] * Math.cos(a); im += xs[i] * Math.sin(a);
+    }
+    real[k] = 2 * re / M / 1000; imag[k] = 2 * im / M / 1000;
+  }
+  return { real, imag };
+}
+
+// The page plays a glyph's x coordinate; this is the one place that choice is made.
+function glyphWave(glyph) { return harmonics(glyph.x); }
+
+// Harmonic magnitudes 1..n in dB relative to the loudest, floored: the same measure as
+// outline.py's spectrum(), so the page's claim and the measurement cannot drift apart.
+function spectrumDb(xs, n = 16, floor = -30) {
+  const { real, imag } = harmonics(xs, n);
+  const m = []; for (let k = 1; k <= n; k++) m.push(Math.hypot(real[k], imag[k]));
+  const top = Math.max(...m) || 1;
+  return m.map(v => Math.max(20 * Math.log10(v / top + 1e-12), floor));
+}
+
+// spectrumDb over what the oscillator actually receives.
+function spectrumOf(glyph, n = 16, floor = -30) {
+  const { real, imag } = glyphWave(glyph), m = [];
+  for (let k = 1; k <= n; k++) m.push(Math.hypot(real[k], imag[k]));
+  const top = Math.max(...m) || 1;
+  return m.map(v => Math.max(20 * Math.log10(v / top + 1e-12), floor));
+}
+
+function distDb(a, b) {
+  return Math.sqrt(a.reduce((s, v, i) => s + (v - b[i]) ** 2, 0) / a.length);
+}
+
+// Ear-test round: one serif and one sans voice, a letter both have, in random order.
+function makeRound(chars, rand = Math.random) {
+  const pick = a => a[Math.floor(rand() * a.length)];
+  const letters = chars.replace(/[^a-z]/g, "");
+  const serif = pick(SERIF), sans = pick(SANS), serifFirst = rand() < 0.5;
+  return { ch: pick(letters), order: serifFirst ? [serif, sans] : [sans, serif], serifFirst };
+}
+
+// The scope: a whole word as one frame of stereo sound. Left is x, right is y, so an
+// oscilloscope in XY mode (or the canvas on this page, which reads the audio back) draws the
+// word. Glyphs are set with the face's own advances, sizes and baseline; pen-up jumps take no
+// time, and the n samples are spread evenly along the inked length, so the beam moves at one
+// speed and every stroke is equally bright. Returns { L, R } in -0.9..0.9, plus the layout.
+function wordFrame(voice, text, n) {
+  const paths = [];  // contours, each a list of [x, y] in font units
+  let pen = 0;
+  for (const ch of text) {
+    const g = voice.glyphs[ch];
+    if (!g) { pen += voice.upm * 0.3; continue; }  // a space or anything unknown is a gap
+    const up = new Set(g.up), M = g.x.length;
+    let cur = [];
+    for (let i = 0; i < M; i++) {
+      if (up.has(i)) { if (cur.length > 1) paths.push(cur); cur = []; continue; }
+      cur.push([pen + g.cx + g.x[i] * g.k / 1000, g.cy + g.y[i] * g.k / 1000]);
+    }
+    if (cur.length > 1) { cur.push(cur[0]); paths.push(cur); }  // the outline wraps to its start
+    pen += g.adv;
+  }
+  const L = new Float32Array(n), R = new Float32Array(n);
+  if (!paths.length) return { L, R, scale: 0 };
+  // Centred on the ink left to right, on the face's ascent and descent up and down (so the
+  // baseline holds still as you type), and scaled so neither leaves -0.9..0.9.
+  let x0 = Infinity, x1 = -Infinity, y0 = voice.desc, y1 = voice.asc;  // desc is negative
+  for (const c of paths) for (const [x, y] of c) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const scale = 1.8 / Math.max(x1 - x0, y1 - y0), ox = (x0 + x1) / 2, oy = (y0 + y1) / 2;
+  const segs = [];  // [x0, y0, x1, y1, length]; jumps between contours are simply not segments
+  let total = 0;
+  for (const c of paths) for (let i = 1; i < c.length; i++) {
+    const [x0, y0] = c[i - 1], [x1, y1] = c[i], d = Math.hypot(x1 - x0, y1 - y0);
+    if (d > 0) { segs.push([x0, y0, x1, y1, d]); total += d; }
+  }
+  let si = 0, at = 0;  // at = inked length before segment si
+  for (let j = 0; j < n; j++) {
+    const s = total * j / n;
+    while (si < segs.length - 1 && at + segs[si][4] <= s) at += segs[si++][4];
+    const [x0, y0, x1, y1, d] = segs[si], t = Math.min(1, (s - at) / d);
+    L[j] = (x0 + (x1 - x0) * t - ox) * scale;
+    R[j] = (y0 + (y1 - y0) * t - oy) * scale;
+  }
+  return { L, R, scale, ox, oy };
+}
+
+// One refresh of a phosphor screen: the old picture fades, then the beam is drawn segment by
+// segment, each as bright as the beam was slow there (a dot that lingers burns in, a jump
+// between letters barely shows). L and R are the two channels, in -1..1.
+function drawBeam(g2, L, R) {
+  const W = g2.canvas.width, h = W / 2, B = 6, paths = Array.from({ length: B }, () => new Path2D());
+  g2.globalCompositeOperation = "source-over";
+  g2.fillStyle = "rgba(4,10,6,0.35)"; g2.fillRect(0, 0, W, W);
+  let px = h + L[0] * h, py = h - R[0] * h;
+  for (let i = 1; i < L.length; i++) {
+    const x = h + L[i] * h, y = h - R[i] * h, d = Math.hypot(x - px, y - py);
+    const v = 3 / (d + 1), b = Math.min(B - 1, Math.floor(B * v));
+    if (v > 0.04) { paths[b].moveTo(px, py); paths[b].lineTo(x, y); }  // a jump is one sample: too fast to light
+    px = x; py = y;
+  }
+  g2.globalCompositeOperation = "lighter"; g2.lineCap = "round";
+  for (let b = 0; b < B; b++) {
+    const a = (b + 1) / B;
+    g2.strokeStyle = `rgba(90,255,150,${0.05 * a})`; g2.lineWidth = W / 60; g2.stroke(paths[b]);
+    g2.strokeStyle = `rgba(170,255,200,${0.55 * a})`; g2.lineWidth = W / 320; g2.stroke(paths[b]);
+  }
+  g2.globalCompositeOperation = "source-over";
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, H, SERIF, SANS };
+} else {
+  window.addEventListener("DOMContentLoaded", main);
+}
+
+async function main() {
+  const data = await (await fetch("glyphs.json")).json();
+  const voices = Object.fromEntries(data.voices.map(v => [v.key, v]));
+  const $ = id => document.getElementById(id);
+  let ctx = null, waves = {}, drawTimer = null, score = { right: 0, n: 0 }, round = null;
+
+  for (const sel of [$("voice"), $("va"), $("vb"), $("xyvoice")]) {
+    for (const v of data.voices) sel.add(new Option(v.label, v.key));
+  }
+  const c = data.claims;
+  $("c-ss").textContent = `${c.serif_sans[0]}–${c.serif_sans[1]}%`;
+  $("c-sans").textContent = `${c.sans_sans}%`;
+  $("c-serif").textContent = `${c.serif_serif}%`;
+  $("c-hi").textContent = `at least ${c.hi_ratio}×`;
+  $("vb").value = "sans"; $("va").value = "serif";
+
+  function audio() {
+    if (!ctx) ctx = new AudioContext();
+    if (ctx.state === "suspended") ctx.resume();
+    return ctx;
+  }
+  function wave(vkey, ch) {
+    const id = vkey + ch;
+    if (!waves[id]) {
+      const { real, imag } = glyphWave(voices[vkey].glyphs[ch]);
+      waves[id] = audio().createPeriodicWave(real, imag);
+    }
+    return waves[id];
+  }
+  function note(vkey, ch, t0, dur = NOTE) {
+    const c = audio(), o = c.createOscillator(), g = c.createGain();
+    o.setPeriodicWave(wave(vkey, ch));
+    o.frequency.value = +$("pitch").value;
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0.25, t0 + 0.02);
+    g.gain.setValueAtTime(0.25, t0 + dur - 0.06);
+    g.gain.linearRampToValueAtTime(0, t0 + dur);
+    o.connect(g).connect(c.destination);
+    o.start(t0); o.stop(t0 + dur + 0.01);
+  }
+
+  // Draw the outline with a dot travelling once round it per note: the dot is the waveform.
+  function draw(canvas, vkey, ch, label) {
+    const g2 = canvas.getContext("2d"), W = canvas.width, Hh = canvas.height;
+    const gl = voices[vkey].glyphs[ch];
+    const up = new Set(gl.up), sc = Math.min(W, Hh) * 0.4 / 1000;
+    const X = i => W / 2 + gl.x[i] * sc, Y = i => Hh / 2 - gl.y[i] * sc;
+    const t0 = performance.now();
+    const frame = () => {
+      const f = ((performance.now() - t0) / 1000 / NOTE) % 1, at = Math.floor(f * gl.x.length);
+      g2.clearRect(0, 0, W, Hh);
+      g2.strokeStyle = "#999"; g2.lineWidth = 2; g2.beginPath();
+      for (let i = 0; i < gl.x.length; i++) {
+        if (i === 0 || up.has(i)) g2.moveTo(X(i), Y(i)); else g2.lineTo(X(i), Y(i));
+      }
+      g2.stroke();
+      g2.fillStyle = "#c0392b"; g2.beginPath(); g2.arc(X(at), Y(at), 6, 0, 7); g2.fill();
+      if (label) { g2.fillStyle = "#555"; g2.font = "14px sans-serif"; g2.fillText(label, 8, 18); }
+    };
+    frame();
+    return setInterval(frame, 30);
+  }
+  function show(vkey, ch) {
+    clearInterval(drawTimer);
+    drawTimer = draw($("scope"), vkey, ch, voices[vkey].label + "  ·  " + ch);
+  }
+
+  $("play").onclick = () => {
+    const v = $("voice").value, text = [...$("text").value].slice(0, 40);
+    const t = audio().currentTime + 0.05;
+    text.forEach((ch, i) => {
+      if (!data.chars.includes(ch)) return;  // spaces and punctuation are rests
+      note(v, ch, t + i * NOTE);
+      setTimeout(() => show(v, ch), (t + i * NOTE - ctx.currentTime) * 1000);
+    });
+  };
+  $("text").onkeydown = e => { if (e.key === "Enter") $("play").onclick(); };
+
+  $("cmp").onclick = () => {
+    const ch = [...$("cl").value].find(c => data.chars.includes(c)) || "a";
+    const t = audio().currentTime + 0.05, a = $("va").value, b = $("vb").value;
+    note(a, ch, t, 0.8); note(b, ch, t + 1.0, 0.8);
+    show(a, ch); setTimeout(() => show(b, ch), 1050);
+    const d = distDb(spectrumOf(voices[a].glyphs[ch]), spectrumOf(voices[b].glyphs[ch]));
+    $("cmpout").textContent = `“${ch}”: the two spectra differ by ${d.toFixed(1)} dB ` +
+      (d > 3 ? "— usually audible." : "— probably too close to hear.");
+  };
+
+  function ask() {
+    round = makeRound(data.chars);
+    const t = audio().currentTime + 0.05;
+    note(round.order[0], round.ch, t, 0.8); note(round.order[1], round.ch, t + 1.0, 0.8);
+    $("ask").textContent = `Letter “${round.ch}”, two voices. Which one was the serif?`;
+    $("first").disabled = $("second").disabled = false;
+    $("verdict").textContent = "";
+    clearInterval(drawTimer); $("scope").getContext("2d").clearRect(0, 0, 9999, 9999);
+  }
+  function answer(saidFirst) {
+    if (!round) return;
+    const right = saidFirst === round.serifFirst;
+    score.n++; if (right) score.right++;
+    $("first").disabled = $("second").disabled = true;
+    $("verdict").textContent = (right ? "Right. " : "No. ") +
+      `First: ${voices[round.order[0]].label}; second: ${voices[round.order[1]].label}. ` +
+      `Score ${score.right}/${score.n}.`;
+    show(round.order[round.serifFirst ? 0 : 1], round.ch);
+    round = null;
+  }
+  $("new").onclick = ask;
+  $("again").onclick = () => {
+    if (!round) return;
+    const t = audio().currentTime + 0.05;
+    note(round.order[0], round.ch, t, 0.8); note(round.order[1], round.ch, t + 1.0, 0.8);
+  };
+  $("first").onclick = () => answer(true);
+  $("second").onclick = () => answer(false);
+  show("serif", "a");
+
+  // The oscilloscope: the word's stereo frame loops in an AudioBuffer; two analysers read each
+  // channel back and the screen is drawn from those samples, never from the glyph data.
+  let xy = null;
+  const bufL = new Float32Array(2048), bufR = new Float32Array(2048), g2 = $("xy").getContext("2d");
+  function frameNow(rate) {
+    return wordFrame(voices[$("xyvoice").value], [...$("word").value].slice(0, 12).join(""), rate);
+  }
+  function startScope() {
+    const c = audio();
+    if (!xy) {
+      const split = c.createChannelSplitter(2), aL = c.createAnalyser(), aR = c.createAnalyser(), gain = c.createGain();
+      aL.fftSize = aR.fftSize = 2048; gain.gain.value = 0.2;
+      split.connect(aL, 0); split.connect(aR, 1); gain.connect(c.destination);
+      xy = { split, aL, aR, gain, src: null };
+    }
+    const f = frameNow(Math.round(c.sampleRate / +$("rate").value));
+    const b = c.createBuffer(2, f.L.length, c.sampleRate);
+    b.copyToChannel(f.L, 0); b.copyToChannel(f.R, 1);
+    const src = c.createBufferSource(); src.buffer = b; src.loop = true;
+    src.connect(xy.split); src.connect(xy.gain);
+    if (xy.src) xy.src.stop();
+    src.start(); xy.src = src;
+    window.__scope = { aL: xy.aL, aR: xy.aR, n: f.L.length };  // for test/shot.cjs: what the screen reads
+    $("xyplay").textContent = "Stop";
+    $("xynote").textContent = `${f.L.length} samples per drawing at ${c.sampleRate / 1000} kHz` +
+      (f.scale ? "" : " — nothing to draw: try some letters or digits");
+  }
+  function stopScope() {
+    if (xy && xy.src) { xy.src.stop(); xy.src = null; }
+    $("xyplay").textContent = "Start";
+    preview();
+  }
+  const live = () => xy && xy.src;
+  function tick() {
+    if (live()) { xy.aL.getFloatTimeDomainData(bufL); xy.aR.getFloatTimeDomainData(bufR); drawBeam(g2, bufL, bufR); }
+    requestAnimationFrame(tick);
+  }
+  function preview() {  // before any sound: the same frame, drawn straight from the data, to show what Start will do
+    if (live()) return;
+    const f = frameNow(1600);
+    for (let i = 0; i < 8; i++) drawBeam(g2, f.L, f.R);
+  }
+  $("xyplay").onclick = () => (live() ? stopScope() : startScope());
+  for (const id of ["word", "xyvoice", "rate"]) $(id).addEventListener("input", () => {
+    $("rateout").textContent = $("rate").value;
+    if (live()) startScope(); else preview();
+  });
+  preview();
+  requestAnimationFrame(tick);
+}

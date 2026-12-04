@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hear the Type</title>
+<meta name="description" content="Type a word and hear it: x in your left ear, y in your right, so the sound draws the word. A green oscilloscope reads the audio back and shows the letters.">
+<link rel="canonical" href="https://matmat202.github.io/hear-the-type/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://matmat202.github.io/hear-the-type/">
+<meta property="og:title" content="Hear the Type">
+<meta property="og:description" content="Type a word. It plays in stereo — x in your left ear, y in your right — so the sound draws the word, and a scope reads it back.">
+<meta property="og:image" content="https://matmat202.github.io/hear-the-type/icons/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The word “hear” traced in oscilloscope green from the audio itself.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  h1 { margin-bottom: .2rem; } .sub { color: #555; margin-top: 0; max-width: 65ch; }
+  section { border-top: 1px solid #ddd; padding: 1rem 0; }
+  canvas { display: block; width: 100%; max-width: 320px; aspect-ratio: 1; border: 1px solid #ddd; border-radius: 8px; margin: 1rem auto; }
+  input[type=text] { font-size: 1.2rem; padding: .3rem .5rem; width: 12rem; }
+  button, select { font-size: 1rem; padding: .3rem .7rem; margin: .2rem 0; }
+  .note { color: #555; font-size: .92rem; max-width: 65ch; }
+  #xy { max-width: 420px; background: #040a06; border: 6px solid #2b2f2c; border-radius: 14px; }
+</style>
+</head>
+<body>
+<h1>Hear the Type</h1>
+<p class="sub">Every letter is a closed path. Trace it once and its left-right wiggle is one cycle
+of a sound wave; repeat it 220 times a second and you hear the letter. Change the typeface and the
+note changes too.</p>
+
+<section id="see">
+  <strong>Now play the other half too</strong>
+  <p class="note">Put the up-down motion in your right ear and the left-right in your left, and the
+  sound draws the word: wire it to an oscilloscope in XY mode and the letters appear on the screen.
+  The green screen here is that oscilloscope. It is not drawn from the letters; it reads the sound
+  back from the speakers' feed, so what you see is exactly what you hear.</p>
+  <canvas id="xy" width="640" height="640" aria-label="an oscilloscope screen drawing the sound"></canvas>
+  <label>Word <input id="word" type="text" value="Hello" maxlength="12"></label>
+  <label>in <select id="xyvoice"></select></label>
+  <button id="xyplay">Start</button><br>
+  <label class="note">drawn <input id="rate" type="range" min="30" max="240" value="60"> times a second
+    (<span id="rateout">60</span> Hz, the pitch you hear; faster is higher and blurrier, because
+    the same second of sound has to draw the word more often)</label>
+  <p id="xynote" class="note"></p>
+</section>
+
+<p class="note">Below, only the left-right half plays, one letter at a time: the dot traces the
+outline, and its sideways motion is the wave.</p>
+<canvas id="scope" width="320" height="320" aria-label="the letter being played, with a dot tracing its outline"></canvas>
+
+<section>
+  <label>Type something <input id="text" type="text" value="Hello" maxlength="40"></label>
+  <label>in <select id="voice"></select></label>
+  <button id="play">Play</button><br>
+  <label class="note">pitch <input id="pitch" type="range" min="110" max="440" value="220"></label>
+</section>
+
+<section>
+  <strong>One letter, two typefaces</strong><br>
+  <label>letter <input id="cl" type="text" value="g" maxlength="1" style="width:2.5rem"></label>
+  <select id="va"></select> then <select id="vb"></select>
+  <button id="cmp">Compare</button>
+  <p id="cmpout" class="note"></p>
+</section>
+
+<section>
+  <strong>Ear test: serif or sans?</strong>
+  <p id="ask" class="note">You'll hear the same letter in a serif face and a sans face, in random order.</p>
+  <button id="new">New letter</button> <button id="again">Replay</button>
+  <button id="first" disabled>The first one</button> <button id="second" disabled>The second one</button>
+  <p id="verdict" aria-live="polite"></p>
+</section>
+
+<section class="note">
+  <strong>Can you really hear the difference?</strong> Measured on a–z, comparing the strength of
+  each letter's first 16 harmonics (ignoring any more than 30 dB below the loudest): the ear test's
+  serif and sans faces differ by more than 3 dB on <b id="c-ss">…</b> of letters. Two sans faces
+  differ on only <span id="c-sans">…</span>, and two serifs on <span id="c-serif">…</span>, so
+  "every font has a voice" is not quite true: serifs are what you hear. The little feet add corners,
+  and corners are high harmonics: the serifs put <span id="c-hi">…</span> as much of their power
+  above the 8th harmonic as the sans faces do. Only the left-right motion is played; the up-down
+  half of the shape is silent.
+</section>
+<script src="type.js"></script>
+</body>
+</html>
