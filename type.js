@@ -360,9 +360,32 @@ async function main() {
     try { await navigator.clipboard.writeText(url); copied = true; } catch (e) { copied = false; }
     $("sharenote").textContent = (copied ? "Link copied: " : "Copy this link: ") + url;
   };
+  // Keep the address bar on the word, face and pitch, so the URL the browser itself offers --
+  // copied from the bar, or handed to its share button -- is the same link Copy link gives.
+  // replaceState, not pushState: otherwise every keystroke becomes a Back-button entry.
+  //
+  // DEBOUNCED, because the rate slider fires `input` continuously while it is dragged: a drag
+  // from 30 to 240 is well over a hundred events in a second or two, and Safari throttles
+  // replaceState to roughly 100 per 30 s and then drops the rest -- which would leave the bar
+  // stale exactly when it had just been changed. One trailing call per idle 300 ms is enough;
+  // the bar only has to be right by the time someone reaches for it.
+  //
+  // Not called on load: a plain visit keeps its clean URL rather than being rewritten to
+  // ?w=Hello&f=serif&r=60, which nobody asked to share. The bar gains parameters only once
+  // there is something on screen worth sending.
+  let urlTimer = null;
+  function syncUrl() {
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(() => {
+      // shareUrl clears the search before setting its three, so repeated calls cannot accumulate.
+      try { history.replaceState(null, "", shareUrl(location.href, $("word").value, $("xyvoice").value, $("rate").value)); }
+      catch (e) { /* file:// forbids replaceState: the page still works, the bar just stops following */ }
+    }, 300);
+  }
   for (const id of ["word", "xyvoice", "rate"]) $(id).addEventListener("input", () => {
     $("rateout").textContent = $("rate").value;
     $("sharenote").textContent = "";  // a shown link no longer matches the screen
+    syncUrl();
     if (live()) startScope(); else preview();
   });
   preview();
