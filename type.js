@@ -122,8 +122,26 @@ function drawBeam(g2, L, R) {
   g2.globalCompositeOperation = "source-over";
 }
 
+// An iPhone's ring/silent switch mutes Web Audio, because a bare AudioContext counts as
+// "ambient" sound. Someone who pressed Start is asking for media, so ask for "playback", the
+// kind iOS plays with the switch on silent. It has to happen before the AudioContext exists;
+// where the Audio Session API is missing (everything but Safari, today) it does nothing.
+function preferPlayback(nav) {
+  if (nav && nav.audioSession) nav.audioSession.type = "playback";
+}
+
+// Read both channels from ONE render quantum. Two analyser reads are two calls, and the audio
+// thread can move on between them, which pairs this moment's x with the next quantum's y and
+// draws one scrambled frame. So: L, then R, then L again into spare; if the two L copies are
+// identical nothing advanced in between and R belongs with L. False means skip this frame.
+function readPair(aL, aR, bufL, bufR, spare) {
+  aL.getFloatTimeDomainData(bufL); aR.getFloatTimeDomainData(bufR); aL.getFloatTimeDomainData(spare);
+  for (let i = 0; i < bufL.length; i++) if (bufL[i] !== spare[i]) return false;
+  return true;
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, H, SERIF, SANS };
+  module.exports = { glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, preferPlayback, readPair, H, SERIF, SANS };
 } else {
   window.addEventListener("DOMContentLoaded", main);
 }
@@ -145,7 +163,7 @@ async function main() {
   $("vb").value = "sans"; $("va").value = "serif";
 
   function audio() {
-    if (!ctx) ctx = new AudioContext();
+    if (!ctx) { preferPlayback(navigator); ctx = new AudioContext(); }
     if (ctx.state === "suspended") ctx.resume();
     return ctx;
   }
@@ -249,7 +267,7 @@ async function main() {
   // The oscilloscope: the word's stereo frame loops in an AudioBuffer; two analysers read each
   // channel back and the screen is drawn from those samples, never from the glyph data.
   let xy = null;
-  const bufL = new Float32Array(2048), bufR = new Float32Array(2048), g2 = $("xy").getContext("2d");
+  const bufL = new Float32Array(2048), bufR = new Float32Array(2048), spare = new Float32Array(2048), g2 = $("xy").getContext("2d");
   function frameNow(rate) {
     return wordFrame(voices[$("xyvoice").value], [...$("word").value].slice(0, 12).join(""), rate);
   }
@@ -280,7 +298,7 @@ async function main() {
   }
   const live = () => xy && xy.src;
   function tick() {
-    if (live()) { xy.aL.getFloatTimeDomainData(bufL); xy.aR.getFloatTimeDomainData(bufR); drawBeam(g2, bufL, bufR); }
+    if (live() && readPair(xy.aL, xy.aR, bufL, bufR, spare)) drawBeam(g2, bufL, bufR);
     requestAnimationFrame(tick);
   }
   function preview() {  // before any sound: the same frame, drawn straight from the data, to show what Start will do
