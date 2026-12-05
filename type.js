@@ -140,31 +140,40 @@ function readPair(aL, aR, bufL, bufR, spare) {
   return true;
 }
 
-// A share link carries the scope's word and voice, so someone can be sent "hear your name".
+// A share link carries the scope's word, voice and pitch, so someone can be sent "hear your name".
 // Reading one is strict: an unknown voice key, or a `w` that is empty once truncated, is
 // ignored rather than applied, so a hand-edited or stale link lands on the page's own defaults
 // instead of an empty scope or a select showing nothing. Both directions truncate by code
 // point at the word input's own maxlength, as wordFrame does.
 const WORD_MAX = 12;
 
-function shareParams(search, keys, max = WORD_MAX) {
+function shareParams(search, keys, rates, max = WORD_MAX) {
   const q = new URLSearchParams(search || ""), out = {};
   const w = q.get("w");
   if (w !== null) { const t = [...w].slice(0, max).join(""); if (t) out.word = t; }
   const f = q.get("f");
   if (f !== null && keys.indexOf(f) !== -1) out.voice = f;
+  // `r` is the drawing rate, which the page calls the pitch. Out of the slider's range it is
+  // IGNORED, not clamped, for the same reason an unknown voice key is: coercing it would hand
+  // the recipient a screen the sender never had and say nothing about it.
+  const r = q.get("r");
+  if (r !== null && rates && /^[0-9]+$/.test(r)) {
+    const v = +r;
+    if (v >= rates.min && v <= rates.max) out.rate = v;
+  }
   return out;
 }
 
 // The inverse: the word and voice on screen as a link back to this same page. An empty word
 // carries no `w` at all, so the round trip is exact -- a link that said `w=` would come back as
 // the default anyway, and emitting one would promise the recipient a screen they will not see.
-function shareUrl(href, word, voice, max = WORD_MAX) {
+function shareUrl(href, word, voice, rate, max = WORD_MAX) {
   const u = new URL(href);
   u.search = ""; u.hash = "";
   const t = [...String(word)].slice(0, max).join("");
   if (t) u.searchParams.set("w", t);
   u.searchParams.set("f", voice);
+  u.searchParams.set("r", String(rate));
   return u.toString();
 }
 
@@ -183,11 +192,13 @@ async function main() {
   for (const sel of [$("voice"), $("va"), $("vb"), $("xyvoice")]) {
     for (const v of data.voices) sel.add(new Option(v.label, v.key));
   }
-  // ?w=<word>&f=<voice> sets the scope up before anything is drawn, so a shared link opens
-  // on the sender's word rather than the default.
-  const link = shareParams(location.search, data.voices.map(v => v.key));
+  // ?w=<word>&f=<voice>&r=<rate> sets the scope up before anything is drawn, so a shared link
+  // opens on the sender's word, face and pitch rather than the defaults.
+  const link = shareParams(location.search, data.voices.map(v => v.key),
+                           { min: +$("rate").min, max: +$("rate").max });
   if (link.word) $("word").value = link.word;
   if (link.voice) $("xyvoice").value = link.voice;
+  if (link.rate) { $("rate").value = String(link.rate); $("rateout").textContent = $("rate").value; }
 
   const c = data.claims;
   $("c-ss").textContent = `${c.serif_sans[0]}–${c.serif_sans[1]}%`;
@@ -344,14 +355,14 @@ async function main() {
   // The link is shown as well as copied: a browser that refuses the clipboard (no permission,
   // or no secure context) must still leave something the sender can select by hand.
   $("share").onclick = async () => {
-    const url = shareUrl(location.href, $("word").value, $("xyvoice").value);
+    const url = shareUrl(location.href, $("word").value, $("xyvoice").value, $("rate").value);
     let copied = false;
     try { await navigator.clipboard.writeText(url); copied = true; } catch (e) { copied = false; }
     $("sharenote").textContent = (copied ? "Link copied: " : "Copy this link: ") + url;
   };
   for (const id of ["word", "xyvoice", "rate"]) $(id).addEventListener("input", () => {
     $("rateout").textContent = $("rate").value;
-    if (id !== "rate") $("sharenote").textContent = "";  // a shown link no longer matches the screen
+    $("sharenote").textContent = "";  // a shown link no longer matches the screen
     if (live()) startScope(); else preview();
   });
   preview();
