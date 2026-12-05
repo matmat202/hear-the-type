@@ -25,6 +25,7 @@
   button, select { font-size: 1rem; padding: .3rem .7rem; margin: .2rem 0; }
   .note { color: #555; font-size: .92rem; max-width: 65ch; }
   #xy { max-width: 420px; background: #040a06; border: 6px solid #2b2f2c; border-radius: 14px; }
+  #sharenote { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -34,7 +35,7 @@ of a sound wave; repeat it 220 times a second and you hear the letter. Change th
 note changes too.</p>
 
 <section id="see">
-  <strong>Now play the other half too</strong>
+  <strong>Draw a word with sound</strong>
   <p class="note">Put the up-down motion in your right ear and the left-right in your left, and the
   sound draws the word: wire it to an oscilloscope in XY mode and the letters appear on the screen.
   The green screen here is that oscilloscope. It is not drawn from the letters; it reads the sound
@@ -42,11 +43,12 @@ note changes too.</p>
   <canvas id="xy" width="640" height="640" aria-label="an oscilloscope screen drawing the sound"></canvas>
   <label>Word <input id="word" type="text" value="Hello" maxlength="12"></label>
   <label>in <select id="xyvoice"></select></label>
-  <button id="xyplay">Start</button><br>
+  <button id="xyplay">Start</button> <button id="share">Copy link</button><br>
   <label class="note">drawn <input id="rate" type="range" min="30" max="240" value="60"> times a second
     (<span id="rateout">60</span> Hz, the pitch you hear; faster is higher and blurrier, because
     the same second of sound has to draw the word more often)</label>
   <p id="xynote" class="note"></p>
+  <p id="sharenote" class="note" aria-live="polite"></p>
 </section>
 
 <p class="note">Below, only the left-right half plays, one letter at a time: the dot traces the
