@@ -314,7 +314,7 @@ async function main() {
   let xy = null;
   const bufL = new Float32Array(2048), bufR = new Float32Array(2048), spare = new Float32Array(2048), g2 = $("xy").getContext("2d");
   function frameNow(rate) {
-    return wordFrame(voices[$("xyvoice").value], [...$("word").value].slice(0, 12).join(""), rate);
+    return wordFrame(voices[$("xyvoice").value], [...$("word").value].slice(0, WORD_MAX).join(""), rate);
   }
   function startScope() {
     const c = audio();
@@ -382,8 +382,16 @@ async function main() {
       catch (e) { /* file:// forbids replaceState: the page still works, the bar just stops following */ }
     }, 300);
   }
+  // The input stops taking keys at its maxlength without a word of why, so a long name just
+  // stops growing. Say so the moment it is full, with the number read from the input itself.
+  function wordFull() {
+    const max = $("word").maxLength;
+    $("wordmax").textContent = $("word").value.length >= max ? `${max} letters is the most the scope can draw clearly` : "";
+  }
+  wordFull();
   for (const id of ["word", "xyvoice", "rate"]) $(id).addEventListener("input", () => {
     $("rateout").textContent = $("rate").value;
+    wordFull();
     $("sharenote").textContent = "";  // a shown link no longer matches the screen
     syncUrl();
     if (live()) startScope(); else preview();

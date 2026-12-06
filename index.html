@@ -26,6 +26,7 @@
   .note { color: #555; font-size: .92rem; max-width: 65ch; }
   #xy { max-width: 420px; background: #040a06; border: 6px solid #2b2f2c; border-radius: 14px; }
   #sharenote { overflow-wrap: anywhere; }
+  #wordmax { display: block; margin: 0; } #wordmax:empty { display: none; }
 </style>
 </head>
 <body>
@@ -42,6 +43,7 @@ note changes too.</p>
   back from the speakers' feed, so what you see is exactly what you hear.</p>
   <canvas id="xy" width="640" height="640" aria-label="an oscilloscope screen drawing the sound"></canvas>
   <label>Word <input id="word" type="text" value="Hello" maxlength="12"></label>
+  <span id="wordmax" class="note" aria-live="polite"></span>
   <label>in <select id="xyvoice"></select></label>
   <button id="xyplay">Start</button> <button id="share">Copy link</button><br>
   <label class="note">drawn <input id="rate" type="range" min="30" max="240" value="60"> times a second
