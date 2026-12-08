@@ -58,19 +58,35 @@ function makeRound(chars, rand = Math.random) {
 // word. Glyphs are set with the face's own advances, sizes and baseline; pen-up jumps take no
 // time, and the n samples are spread evenly along the inked length, so the beam moves at one
 // speed and every stroke is equally bright. Returns { L, R } in -0.9..0.9, plus the layout.
+// What the scope draws for one character: a list of [glyph, dx, dy] parts and an advance.
+// a-z, A-Z, 0-9 are one glyph; an accented letter is the parts its font composes it from
+// (é is e plus an acute, as the font itself builds it); any other letter that decomposes
+// (ǎ, ẽ) is drawn as its base letter rather than as a hole. null means a gap.
+function glyphFor(voice, ch) {
+  const g = voice.glyphs[ch];
+  if (g) return { of: [[g, 0, 0]], adv: g.adv };
+  const a = voice.accents && voice.accents[ch];
+  if (a) return { of: a.of.map(([k, dx, dy]) => [voice.glyphs[k] || voice.parts[k], dx, dy]), adv: a.adv };
+  const base = ch.normalize("NFD")[0];
+  return base !== ch && voice.glyphs[base] ? glyphFor(voice, base) : null;
+}
+
 function wordFrame(voice, text, n) {
   const paths = [];  // contours, each a list of [x, y] in font units
-  let pen = 0;
-  for (const ch of text) {
-    const g = voice.glyphs[ch];
-    if (!g) { pen += voice.upm * 0.3; continue; }  // a space or anything unknown is a gap
+  const ink = (g, dx, dy) => {
     const up = new Set(g.up), M = g.x.length;
     let cur = [];
     for (let i = 0; i < M; i++) {
       if (up.has(i)) { if (cur.length > 1) paths.push(cur); cur = []; continue; }
-      cur.push([pen + g.cx + g.x[i] * g.k / 1000, g.cy + g.y[i] * g.k / 1000]);
+      cur.push([dx + g.cx + g.x[i] * g.k / 1000, dy + g.cy + g.y[i] * g.k / 1000]);
     }
     if (cur.length > 1) { cur.push(cur[0]); paths.push(cur); }  // the outline wraps to its start
+  };
+  let pen = 0;
+  for (const ch of text) {
+    const g = glyphFor(voice, ch);
+    if (!g) { pen += voice.upm * 0.3; continue; }  // a space or anything unknown is a gap
+    for (const [part, dx, dy] of g.of) ink(part, pen + dx, dy);
     pen += g.adv;
   }
   const L = new Float32Array(n), R = new Float32Array(n);
@@ -178,7 +194,7 @@ function shareUrl(href, word, voice, rate, max = WORD_MAX) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, preferPlayback, readPair, shareParams, shareUrl, H, SERIF, SANS, WORD_MAX };
+  module.exports = { glyphFor, glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, preferPlayback, readPair, shareParams, shareUrl, H, SERIF, SANS, WORD_MAX };
 } else {
   window.addEventListener("DOMContentLoaded", main);
 }
