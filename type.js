@@ -71,6 +71,43 @@ function glyphFor(voice, ch) {
   return base !== ch && voice.glyphs[base] ? glyphFor(voice, base) : null;
 }
 
+// One character as a single traced outline, for the one-letter player: the same shape as a
+// shipped glyph ({x, y, up}, m points by arc length, normalised to -1000..1000). a-z etc. are
+// returned as shipped; an accented letter strings its parts together in the font's own pen
+// order (e's contours, a jump, then the acute's), which is the path outline.py traces for the
+// font's composed glyph. As there, the wrap from the last point back to the first takes no time;
+// each part's own last 1/256 (back to its contour's start) is dropped, which moved no measurement.
+function letterGlyph(voice, ch, m = 256) {
+  if (voice.glyphs[ch]) return voice.glyphs[ch];
+  const g = glyphFor(voice, ch);
+  if (!g) return null;
+  // one piece, unmoved (ø, ß, or ǎ drawn as its a): already traced at full length, so use it
+  if (g.of.length === 1 && !g.of[0][1] && !g.of[0][2]) return g.of[0][0];
+  const P = [], pen = [];  // pen[i]: the segment from point i-1 to point i is a pen-up jump
+  for (const [part, dx, dy] of g.of) {
+    const up = new Set(part.up), M = part.x.length, at = i => [
+      dx + part.cx + part.x[i] * part.k / 1000, dy + part.cy + part.y[i] * part.k / 1000];
+    for (let i = 0; i < M; i++) {
+      if (up.has(i)) continue;
+      P.push(at(i)); pen.push(P.length === 1 ? false : (i === 0 || up.has(i - 1)));
+    }
+  }
+  const seg = [0];
+  for (let i = 1; i < P.length; i++) seg.push(seg[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  const x = [], y = [], up = [];
+  for (let j = 0, i = 1; j < m; j++) {
+    const s = seg[seg.length - 1] * j / m;
+    while (i < seg.length - 1 && seg[i] <= s) i++;
+    const t = seg[i] > seg[i - 1] ? (s - seg[i - 1]) / (seg[i] - seg[i - 1]) : 0;
+    x.push(P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t); y.push(P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t);
+    if (pen[i] && t > 0) up.push(j);
+  }
+  const mx = x.reduce((a, b) => a + b) / m, my = y.reduce((a, b) => a + b) / m;
+  const k = Math.max(...x.map(v => Math.abs(v - mx)), ...y.map(v => Math.abs(v - my))) || 1;
+  return { x: x.map(v => Math.round((v - mx) / k * 1000)), y: y.map(v => Math.round((v - my) / k * 1000)),
+           up, cx: mx, cy: my, k, adv: g.adv };
+}
+
 function wordFrame(voice, text, n) {
   const paths = [];  // contours, each a list of [x, y] in font units
   const ink = (g, dx, dy) => {
@@ -194,7 +231,7 @@ function shareUrl(href, word, voice, rate, max = WORD_MAX) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { glyphFor, glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, preferPlayback, readPair, shareParams, shareUrl, H, SERIF, SANS, WORD_MAX };
+  module.exports = { glyphFor, letterGlyph, glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, preferPlayback, readPair, shareParams, shareUrl, H, SERIF, SANS, WORD_MAX };
 } else {
   window.addEventListener("DOMContentLoaded", main);
 }
@@ -203,6 +240,7 @@ async function main() {
   const data = await (await fetch("glyphs.json")).json();
   const voices = Object.fromEntries(data.voices.map(v => [v.key, v]));
   const $ = id => document.getElementById(id);
+  const letter = (vkey, ch) => letterGlyph(voices[vkey], ch);  // null: a rest
   let ctx = null, waves = {}, drawTimer = null, score = { right: 0, n: 0 }, round = null;
 
   for (const sel of [$("voice"), $("va"), $("vb"), $("xyvoice")]) {
@@ -231,7 +269,7 @@ async function main() {
   function wave(vkey, ch) {
     const id = vkey + ch;
     if (!waves[id]) {
-      const { real, imag } = glyphWave(voices[vkey].glyphs[ch]);
+      const { real, imag } = glyphWave(letter(vkey, ch));
       waves[id] = audio().createPeriodicWave(real, imag);
     }
     return waves[id];
@@ -251,7 +289,7 @@ async function main() {
   // Draw the outline with a dot travelling once round it per note: the dot is the waveform.
   function draw(canvas, vkey, ch, label) {
     const g2 = canvas.getContext("2d"), W = canvas.width, Hh = canvas.height;
-    const gl = voices[vkey].glyphs[ch];
+    const gl = letter(vkey, ch);
     const up = new Set(gl.up), sc = Math.min(W, Hh) * 0.4 / 1000;
     const X = i => W / 2 + gl.x[i] * sc, Y = i => Hh / 2 - gl.y[i] * sc;
     const t0 = performance.now();
@@ -275,10 +313,10 @@ async function main() {
   }
 
   $("play").onclick = () => {
-    const v = $("voice").value, text = [...$("text").value].slice(0, 40);
+    const v = $("voice").value, text = [...$("text").value.normalize("NFC")].slice(0, 40);
     const t = audio().currentTime + 0.05;
     text.forEach((ch, i) => {
-      if (!data.chars.includes(ch)) return;  // spaces and punctuation are rests
+      if (!letter(v, ch)) return;  // spaces and punctuation are rests
       note(v, ch, t + i * NOTE);
       setTimeout(() => show(v, ch), (t + i * NOTE - ctx.currentTime) * 1000);
     });
@@ -286,11 +324,11 @@ async function main() {
   $("text").onkeydown = e => { if (e.key === "Enter") $("play").onclick(); };
 
   $("cmp").onclick = () => {
-    const ch = [...$("cl").value].find(c => data.chars.includes(c)) || "a";
+    const ch = [...$("cl").value.normalize("NFC")].find(c => letter("serif", c)) || "a";
     const t = audio().currentTime + 0.05, a = $("va").value, b = $("vb").value;
     note(a, ch, t, 0.8); note(b, ch, t + 1.0, 0.8);
     show(a, ch); setTimeout(() => show(b, ch), 1050);
-    const d = distDb(spectrumOf(voices[a].glyphs[ch]), spectrumOf(voices[b].glyphs[ch]));
+    const d = distDb(spectrumOf(letter(a, ch)), spectrumOf(letter(b, ch)));
     $("cmpout").textContent = `“${ch}”: the two spectra differ by ${d.toFixed(1)} dB ` +
       (d > 3 ? "— usually audible." : "— probably too close to hear.");
   };
