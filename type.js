@@ -53,6 +53,27 @@ function makeRound(chars, rand = Math.random) {
   return { ch: pick(letters), order: serifFirst ? [serif, sans] : [sans, serif], serifFirst };
 }
 
+// The ear test's answer to its own question: how often a coin would score at least `right` of
+// `n`, exactly (the one-sided binomial tail at p = 1/2). Each term is C(n,k)/2^n, built as a
+// running product so nothing overflows.
+function chanceTail(right, n) {
+  let term = Math.pow(0.5, n), tail = 0;   // C(n,0)/2^n
+  for (let k = 0; k <= n; k++) {
+    if (k >= right) tail += term;
+    term = term * (n - k) / (k + 1);
+  }
+  return Math.min(1, tail);
+}
+const EAR_MIN = 5;   // the fewest rounds in which a perfect score is below 5% by luck (1/32)
+function scoreLine(right, n) {
+  const s = `Score ${right}/${n}.`;
+  if (n < EAR_MIN) return `${s} ${EAR_MIN - n} more to tell your ears from luck.`;
+  const p = chanceTail(right, n);
+  const pct = p < 0.001 ? "under 0.1%" : p < 0.1 ? `${(p * 100).toFixed(1)}%` : `${Math.round(p * 100)}%`;
+  return `${s} Pure guessing does at least this well ${pct} of the time` +
+    (p < 0.05 ? ": that is your ears, not luck." : ".");
+}
+
 // The scope: a whole word as one frame of stereo sound. Left is x, right is y, so an
 // oscilloscope in XY mode (or the canvas on this page, which reads the audio back) draws the
 // word. Glyphs are set with the face's own advances, sizes and baseline; pen-up jumps take no
@@ -231,7 +252,7 @@ function shareUrl(href, word, voice, rate, max = WORD_MAX) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { glyphFor, letterGlyph, glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, wordFrame, drawBeam, preferPlayback, readPair, shareParams, shareUrl, H, SERIF, SANS, WORD_MAX };
+  module.exports = { glyphFor, letterGlyph, glyphWave, harmonics, spectrumDb, spectrumOf, distDb, makeRound, chanceTail, scoreLine, EAR_MIN, wordFrame, drawBeam, preferPlayback, readPair, shareParams, shareUrl, H, SERIF, SANS, WORD_MAX };
 } else {
   window.addEventListener("DOMContentLoaded", main);
 }
@@ -349,7 +370,7 @@ async function main() {
     $("first").disabled = $("second").disabled = true;
     $("verdict").textContent = (right ? "Right. " : "No. ") +
       `First: ${voices[round.order[0]].label}; second: ${voices[round.order[1]].label}. ` +
-      `Score ${score.right}/${score.n}.`;
+      scoreLine(score.right, score.n);
     show(round.order[round.serifFirst ? 0 : 1], round.ch);
     round = null;
   }
