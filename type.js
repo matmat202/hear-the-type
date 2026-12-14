@@ -257,8 +257,32 @@ if (typeof module !== "undefined") {
   window.addEventListener("DOMContentLoaded", main);
 }
 
+// glyphs.json is ~450 KB: on a slow phone the controls would sit dead for seconds with nothing
+// saying why, and a failed fetch used to leave the page on "…" for good. Say it is loading, keep
+// the controls off until the letters arrive, and on failure say what went wrong with a retry.
+async function loadGlyphs(note, retry, url = "glyphs.json") {
+  for (;;) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      note.firstChild.textContent = `Couldn't load the letters (${e && e.message || e}). ` +
+        "Check your connection, then ";
+      retry.hidden = false; retry.disabled = false;
+      await new Promise((r) => retry.addEventListener("click", r, { once: true }));
+      retry.hidden = true;
+      note.firstChild.textContent = "Loading the letters (about 450 KB)… ";
+    }
+  }
+}
+
 async function main() {
-  const data = await (await fetch("glyphs.json")).json();
+  const off = [...document.querySelectorAll("button, select, input")].filter((e) => !e.disabled && e.id !== "retry");
+  for (const e of off) e.disabled = true;
+  const data = await loadGlyphs(document.getElementById("loadnote"), document.getElementById("retry"));
+  for (const e of off) e.disabled = false;
+  document.getElementById("loadnote").hidden = true;
   const voices = Object.fromEntries(data.voices.map(v => [v.key, v]));
   const $ = id => document.getElementById(id);
   const letter = (vkey, ch) => letterGlyph(voices[vkey], ch);  // null: a rest

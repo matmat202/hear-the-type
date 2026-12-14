@@ -27,6 +27,7 @@
   #xy { max-width: 420px; background: #040a06; border: 6px solid #2b2f2c; border-radius: 14px; }
   #sharenote { overflow-wrap: anywhere; }
   #wordmax { display: block; margin: 0; } #wordmax:empty { display: none; }
+  #loadnote[hidden] { display: none; } #loadnote { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -34,6 +35,8 @@
 <p class="sub">Every letter is a closed path. Trace it once and its left-right wiggle is one cycle
 of a sound wave; repeat it 220 times a second and you hear the letter. Change the typeface and the
 note changes too.</p>
+<p id="loadnote" class="note" role="status" aria-live="polite">Loading the letters (about 450 KB)…
+  <button id="retry" hidden>Try again</button></p>
 
 <section id="see">
   <strong>Draw a word with sound</strong>
